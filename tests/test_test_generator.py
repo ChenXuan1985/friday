@@ -1,5 +1,6 @@
 """Tests for test case generator functionality."""
 
+from typing import List
 from unittest.mock import MagicMock, patch
 import pytest
 
@@ -117,6 +118,202 @@ class TestTestCaseGenerator:
         assert generator.llm == mock_llm_instance
 
 
+class TestTestCaseGeneratorCoreFunctionality:
+    """Test core functionality of TestCaseGenerator."""
+
+    @patch("friday.services.test_generator.get_llm_client")
+    @patch("friday.services.test_generator.EmbeddingsService")
+    def test_initialize_context(self, mock_embeddings_class, mock_llm):
+        """Test initialize_context method with documents."""
+        mock_llm.return_value = MagicMock()
+        mock_embeddings_instance = MagicMock()
+        mock_embeddings_class.return_value = mock_embeddings_instance
+        
+        generator = TestCaseGenerator()
+        
+        # Test documents
+        documents: List[str] = [
+            "Document 1: User authentication flow",
+            "Document 2: API endpoints documentation",
+            "Document 3: Database schema"
+        ]
+        
+        generator.initialize_context(documents)
+        
+        # Verify create_database was called with documents
+        mock_embeddings_instance.create_database.assert_called_once_with(documents)
+
+    @patch("friday.services.test_generator.get_llm_client")
+    @patch("friday.services.test_generator.EmbeddingsService")
+    def test_initialize_context_empty_list(self, mock_embeddings_class, mock_llm):
+        """Test initialize_context with empty document list."""
+        mock_llm.return_value = MagicMock()
+        mock_embeddings_instance = MagicMock()
+        mock_embeddings_class.return_value = mock_embeddings_instance
+        
+        generator = TestCaseGenerator()
+        
+        generator.initialize_context([])
+        
+        # Verify create_database was called with empty list
+        mock_embeddings_instance.create_database.assert_called_once_with([])
+
+    @patch("friday.services.test_generator.get_llm_client")
+    @patch("friday.services.test_generator.EmbeddingsService")
+    def test_generate_test_cases_success(self, mock_embeddings_class, mock_llm):
+        """Test successful test case generation."""
+        mock_llm_instance = MagicMock()
+        mock_llm.return_value = mock_llm_instance
+        
+        mock_embeddings_instance = MagicMock()
+        mock_embeddings_instance.similarity_search.return_value = [
+            "Context 1: Authentication requirements",
+            "Context 2: User flow documentation"
+        ]
+        mock_embeddings_class.return_value = mock_embeddings_instance
+        
+        # Mock the chain invoke
+        mock_chain = MagicMock()
+        mock_chain.invoke.return_value = """
+        - Test Case ID: TC-001
+        - Title: Verify user login with valid credentials
+        - Preconditions: User account exists
+        - Test Steps:
+            1. Navigate to login page
+            2. Enter valid username and password
+            3. Click login button
+        - Expected Results: User is successfully logged in
+        """
+        
+        with patch.object(TestCaseGenerator, '__init__', lambda self, provider: None):
+            generator = TestCaseGenerator.__new__(TestCaseGenerator)
+            generator.llm = mock_llm_instance
+            generator.embeddings_service = mock_embeddings_instance
+            generator.chain = mock_chain
+            generator.template = "{requirement} {context}"
+        
+        result = generator.generate_test_cases("Test user login functionality")
+        
+        # Verify similarity search was called
+        mock_embeddings_instance.similarity_search.assert_called_once_with("Test user login functionality")
+        
+        # Verify chain was invoked with correct parameters
+        mock_chain.invoke.assert_called_once()
+        call_args = mock_chain.invoke.call_args[0][0]
+        assert "requirement" in call_args
+        assert "context" in call_args
+        assert "Test user login functionality" in call_args["requirement"]
+        
+        # Verify result
+        assert "TC-001" in result
+        assert "Verify user login with valid credentials" in result
+
+    @patch("friday.services.test_generator.get_llm_client")
+    @patch("friday.services.test_generator.EmbeddingsService")
+    def test_generate_test_cases_no_context(self, mock_embeddings_class, mock_llm):
+        """Test test case generation with no relevant context."""
+        mock_llm_instance = MagicMock()
+        mock_llm.return_value = mock_llm_instance
+        
+        mock_embeddings_instance = MagicMock()
+        mock_embeddings_instance.similarity_search.return_value = []
+        mock_embeddings_class.return_value = mock_embeddings_instance
+        
+        mock_chain = MagicMock()
+        mock_chain.invoke.return_value = "Generated test cases with no context"
+        
+        with patch.object(TestCaseGenerator, '__init__', lambda self, provider: None):
+            generator = TestCaseGenerator.__new__(TestCaseGenerator)
+            generator.llm = mock_llm_instance
+            generator.embeddings_service = mock_embeddings_instance
+            generator.chain = mock_chain
+            generator.template = "{requirement} {context}"
+        
+        result = generator.generate_test_cases("Test new feature")
+        
+        # Verify empty context is handled
+        mock_chain.invoke.assert_called_once()
+        call_args = mock_chain.invoke.call_args[0][0]
+        assert call_args["context"] == ""
+        assert result == "Generated test cases with no context"
+
+    @patch("friday.services.test_generator.get_llm_client")
+    @patch("friday.services.test_generator.EmbeddingsService")
+    def test_generate_test_cases_multiple_contexts(self, mock_embeddings_class, mock_llm):
+        """Test test case generation with multiple context documents."""
+        mock_llm_instance = MagicMock()
+        mock_llm.return_value = mock_llm_instance
+        
+        mock_embeddings_instance = MagicMock()
+        mock_embeddings_instance.similarity_search.return_value = [
+            "Context 1",
+            "Context 2",
+            "Context 3"
+        ]
+        mock_embeddings_class.return_value = mock_embeddings_instance
+        
+        mock_chain = MagicMock()
+        mock_chain.invoke.return_value = "Test cases with multiple contexts"
+        
+        with patch.object(TestCaseGenerator, '__init__', lambda self, provider: None):
+            generator = TestCaseGenerator.__new__(TestCaseGenerator)
+            generator.llm = mock_llm_instance
+            generator.embeddings_service = mock_embeddings_instance
+            generator.chain = mock_chain
+            generator.template = "{requirement} {context}"
+        
+        generator.generate_test_cases("Complex requirement")
+        
+        # Verify contexts are joined with double newline
+        call_args = mock_chain.invoke.call_args[0][0]
+        assert "Context 1\n\nContext 2\n\nContext 3" in call_args["context"]
+
+    @patch("friday.services.test_generator.get_llm_client")
+    @patch("friday.services.test_generator.EmbeddingsService")
+    def test_generate_test_cases_llm_error(self, mock_embeddings_class, mock_llm):
+        """Test error handling when LLM invocation fails."""
+        mock_llm_instance = MagicMock()
+        mock_llm.return_value = mock_llm_instance
+        
+        mock_embeddings_instance = MagicMock()
+        mock_embeddings_instance.similarity_search.return_value = ["Some context"]
+        mock_embeddings_class.return_value = mock_embeddings_instance
+        
+        mock_chain = MagicMock()
+        mock_chain.invoke.side_effect = Exception("LLM service unavailable")
+        
+        with patch.object(TestCaseGenerator, '__init__', lambda self, provider: None):
+            generator = TestCaseGenerator.__new__(TestCaseGenerator)
+            generator.llm = mock_llm_instance
+            generator.embeddings_service = mock_embeddings_instance
+            generator.chain = mock_chain
+            generator.template = "{requirement} {context}"
+        
+        with pytest.raises(Exception, match="LLM service unavailable"):
+            generator.generate_test_cases("Test requirement")
+
+    @patch("friday.services.test_generator.get_llm_client")
+    @patch("friday.services.test_generator.EmbeddingsService")
+    def test_generate_test_cases_embedding_search_error(self, mock_embeddings_class, mock_llm):
+        """Test error handling when embedding search fails."""
+        mock_llm_instance = MagicMock()
+        mock_llm.return_value = mock_llm_instance
+        
+        mock_embeddings_instance = MagicMock()
+        mock_embeddings_instance.similarity_search.side_effect = Exception("Vector DB connection failed")
+        mock_embeddings_class.return_value = mock_embeddings_instance
+        
+        with patch.object(TestCaseGenerator, '__init__', lambda self, provider: None):
+            generator = TestCaseGenerator.__new__(TestCaseGenerator)
+            generator.llm = mock_llm_instance
+            generator.embeddings_service = mock_embeddings_instance
+            generator.chain = MagicMock()
+            generator.template = "{requirement} {context}"
+        
+        with pytest.raises(Exception, match="Vector DB connection failed"):
+            generator.generate_test_cases("Test requirement")
+
+
 class TestTestCaseGeneratorEdgeCases:
     """Test edge cases and error conditions."""
 
@@ -154,3 +351,69 @@ class TestTestCaseGeneratorEdgeCases:
         )
         
         assert "None" in formatted
+
+    @patch("friday.services.test_generator.get_llm_client")
+    @patch("friday.services.test_generator.EmbeddingsService")
+    def test_all_providers_supported(self, mock_embeddings, mock_llm):
+        """Test that all supported providers can be initialized."""
+        mock_llm.return_value = MagicMock()
+        mock_embeddings.return_value = MagicMock()
+        
+        providers = ["openai", "gemini", "mistral", "ollama"]
+        
+        for provider in providers:
+            mock_llm.reset_mock()
+            mock_embeddings.reset_mock()
+            
+            generator = TestCaseGenerator(provider=provider)
+            
+            mock_llm.assert_called_once_with(provider)
+            mock_embeddings.assert_called_once_with(provider=provider)
+            assert generator is not None
+
+    @patch("friday.services.test_generator.get_llm_client")
+    @patch("friday.services.test_generator.EmbeddingsService")
+    def test_initialize_context_with_large_documents(self, mock_embeddings_class, mock_llm):
+        """Test initialize_context with large document list."""
+        mock_llm.return_value = MagicMock()
+        mock_embeddings_instance = MagicMock()
+        mock_embeddings_class.return_value = mock_embeddings_instance
+        
+        generator = TestCaseGenerator()
+        
+        # Create large document list
+        large_documents: List[str] = [f"Document content {i}" for i in range(100)]
+        
+        generator.initialize_context(large_documents)
+        
+        # Verify create_database was called with all documents
+        mock_embeddings_instance.create_database.assert_called_once_with(large_documents)
+
+    @patch("friday.services.test_generator.get_llm_client")
+    @patch("friday.services.test_generator.EmbeddingsService")
+    def test_generate_test_cases_special_characters(self, mock_embeddings_class, mock_llm):
+        """Test test case generation with special characters in requirement."""
+        mock_llm_instance = MagicMock()
+        mock_llm.return_value = mock_llm_instance
+        
+        mock_embeddings_instance = MagicMock()
+        mock_embeddings_instance.similarity_search.return_value = []
+        mock_embeddings_class.return_value = mock_embeddings_instance
+        
+        mock_chain = MagicMock()
+        mock_chain.invoke.return_value = "Test cases generated"
+        
+        with patch.object(TestCaseGenerator, '__init__', lambda self, provider: None):
+            generator = TestCaseGenerator.__new__(TestCaseGenerator)
+            generator.llm = mock_llm_instance
+            generator.embeddings_service = mock_embeddings_instance
+            generator.chain = mock_chain
+            generator.template = "{requirement} {context}"
+        
+        # Test with special characters
+        special_requirement = "Test <script>alert('xss')</script> & special chars: éñ中文"
+        generator.generate_test_cases(special_requirement)
+        
+        # Verify the requirement is passed correctly
+        call_args = mock_chain.invoke.call_args[0][0]
+        assert special_requirement in call_args["requirement"]
